@@ -1,0 +1,20 @@
+<section id="story-phone-pairs" data-transition="fade" style="background:#f8fafc;color:#0a1628;font-family:'Space Grotesk', Arial, sans-serif;padding:96px 128px 144px;display:flex;flex-direction:column;gap:36px">
+<div style="display:flex;flex-direction:column;gap:16px">
+<p style="font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;letter-spacing:4px;text-transform:uppercase;color:#2563eb">Result A · on a consumer-grade phone</p>
+<h2 style="font-size:52px;font-weight:700;line-height:1.15;letter-spacing:-1px">So the resolution step is bigger, and all three phone pairs gain</h2>
+</div>
+<div style="display:flex;gap:48px;align-items:start">
+<img src="/_blob/6674992b13d6816ad817404ed6a974a4" alt="The phone's three equal-latency pairs: AP-small +39 % (960 vs 640), +22 % and +21 % (1120 vs 800)" style="width:1080px;height:420px;object-fit:contain;background:#ffffff;border:1px solid rgba(10,22,40,0.10)">
+<div style="flex:1;display:flex;flex-direction:column;gap:26px">
+<div style="display:flex;flex-direction:column;gap:6px">
+<p style="font-size:64px;font-weight:700;letter-spacing:-1px;color:#2563eb">+21 to +39 %</p>
+<p style="font-size:27px;line-height:1.35">AP-small of the INT8 cell over its FP32 baseline at equal latency; +3 to +16 % on the Pi 5</p>
+</div>
+<div style="background:#f1f5f9;padding:20px 24px">
+<p style="font-size:24px;line-height:1.4">Provisional: drift failed in all four sessions. Gap plus its session’s drift passes the 10 % rule for two pairs; only the 3.8 % pair is robust.</p>
+</div>
+</div>
+</div>
+<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">This study: Galaxy M34, latency provisional · equal-latency design after [10, 11]</p>
+<aside>Because INT8 is about twice as fast on the phone, it can afford a bigger step in input resolution than on the Pi 5. YOLO11s INT8 at 960 lands near FP32 at 640 (733.5 against 675.2 ms, 8.6 % apart, session 1) and gains 0.0355 AP-small, 39 % of the baseline's 0.0904. At 1120, INT8 pairs with FP32 at 800, a 1.4× step where the Pi 5's pairs with 960 (1.17×): YOLO11s 987.0 against 1,043.7 ms, 5.7 % apart, +0.0251 (22 % of 0.1163); YOLO26s 1,045.1 against 1,007.3 ms, 3.8 % apart, +0.0252 (21 % of 0.1184), both from session 3, run back to back. On the Pi 5 the INT8 pairs gain +0.0044 to +0.0145 (3 to 16 %). Read the larger gain as "a bigger step was affordable", not "the phone is better at INT8". Robustness: a pair counts as robust when its latency gap plus its own session's drift stays within the 10 % pair rule. 8.6 + 4.9 and 5.7 + 5.9 pass 10 %, so those two are not robust; 3.8 + 5.9 = 9.7 %, so the YOLO26s pair is. Session 4 found no pair at 1280: INT8 at 1280 against FP32 at 960 is 11.1 % apart. Phone session 5 (the NMS-free head and FP32 at 1120 and 1280) was not scored. Sources: tables/equal_latency.csv (platform m34, headline = 1); session records 1, 3 and 4.</aside>
+</section>

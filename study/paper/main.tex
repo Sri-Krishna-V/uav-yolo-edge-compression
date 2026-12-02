@@ -1,0 +1,378 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\mn}{\ensuremath{-}}
+\newcommand{\untr}{\textsuperscript{u}}
+\hyphenation{Open-VINO ONNX}
+
+\begin{document}
+
+\title{Where Should the Compression Budget Go? Equal-Latency Evaluation of Compressed YOLO11 and YOLO26 Detectors for Small Aerial Objects on Edge CPUs}
+
+\author{\IEEEauthorblockN{Sri Krishna Vundavalli}
+\IEEEauthorblockA{\textit{Department of Electrical and}\\ \textit{Electronics Engineering,}\\ \textit{Amrita School of Engineering,}\\ \textit{Coimbatore}\\ \textit{Amrita Vishwa Vidyapeetham, India}\\
+\textit{cb.en.u4elc23048@cb.students.amrita.edu}}
+\and
+\IEEEauthorblockN{Vidhyarth S E}
+\IEEEauthorblockA{\textit{Department of Electrical and}\\ \textit{Electronics Engineering,}\\ \textit{Amrita School of Engineering,}\\ \textit{Coimbatore}\\ \textit{Amrita Vishwa Vidyapeetham, India}\\
+\textit{cb.en.u4elc23057@cb.students.amrita.edu}}
+\and
+\IEEEauthorblockN{Dr. K Somasundaram}
+\IEEEauthorblockA{\textit{Department of Mathematics,}\\ \textit{School of Physical Sciences,}\\ \textit{Coimbatore}\\ \textit{Amrita Vishwa Vidyapeetham, India}\\
+\textit{s\_sundaram@cb.amrita.edu}}}
+
+\maketitle
+
+\begin{abstract}
+Finding small objects from drones usually means raising the input resolution, at a cost in latency. We ask whether the latency that compression saves is better spent on resolution: at the same measured latency (within 10\,\%), does a compressed model at a larger input beat a plain one at a smaller input in small-object AP (AP-small)? We evaluate YOLO11s and YOLO26s on VisDrone2019-DET test-dev with three runtimes on a Raspberry Pi 5 and, provisionally, on a Samsung Galaxy M34 phone. Latency is the median end-to-end time per image at batch 1. On the Pi 5, in all five equal-latency pairs, INT8 with per-channel weights at the larger input beats the FP32 baseline by 0.0044 to 0.0145 AP-small (3.2 to 16.1\,\% of the baseline's), whereas 30\,\% channel pruning loses 0.0027 to 0.0042 in all six pairs, across three runtimes. Non-maximum suppression (NMS) costs about 1\,ms at the deployment threshold, and YOLO26's NMS-free head ends 2.1 to 8.4\,ms slower in all four pairs. YOLO26s is slightly more accurate and slower (1.3 to 9.0\,\% on NCNN) than YOLO11s. Stock per-tensor INT8 weights cost YOLO26s up to 20.3\,\% of its AP against 7.6\,\% with per-channel weights, and NCNN FP16 beats ONNX Runtime INT8 on speed and accuracy. Compression costs AP-small 1.13 to 1.47$\times$ as much as AP, under a 2$\times$ bar fixed before testing. Results are single-seed with no confidence intervals, the Pi 5 FP32 baselines are partly throttled (which flatters INT8's speed-up), and the phone's latency is provisional.
+\end{abstract}
+
+\begin{IEEEkeywords}
+small object detection, UAV, quantization, pruning, edge inference, YOLO, VisDrone, latency
+\end{IEEEkeywords}
+
+%% =====================================================================
+\section{Introduction}
+A drone sees mostly small things. In the VisDrone2019-DET test-dev split, 50,837 of the 75,102 labelled objects (67.7\,\%) are COCO-small, below $32\times32$ pixels, and an image holds a median of 36 objects and up to 461 \cite{zhu2022,lin2014}. Raising the input resolution is the most direct remedy. For the two detectors studied here, going from 640 to 1280 pixels raises AP-small by 79\,\% (YOLO11s) and 67\,\% (YOLO26s), at 4.35 and 4.37 times the latency (ONNX Runtime FP32 on a Raspberry Pi 5, whose baselines are partly throttled, Section~\ref{sec:threats}). On an edge CPU the latency, not the accuracy, is what is scarce.
+
+Compression recovers latency. Quantization, pruning and distillation are normally judged by parameters, FLOPs and aggregate mAP, yet parameter and FLOP counts do not translate reliably into device latency \cite{blalock2020,dehghani2022,zhou2026}, and surveys of onboard aerial detection treat them as hardware-aware optimisations to be evaluated on the target \cite{habash2025}. We therefore define the \emph{compression budget} as the latency a compressed model saves against its baseline at the same input resolution, measured on the device, and ask where to spend it. One option is to keep the saving. Another is to spend it on pixels: run the compressed model at a larger input resolution. The question is answered by an \emph{equal-latency comparison}: a compressed model at a larger input against a baseline at a smaller one, on one device, with median latencies within 10\,\%.
+
+The idea that INT8 can buy resolution for aerial detection is not new \cite{plastiras2020,vandersteegen2019}. What the literature lacks, to our knowledge, is a controlled test on CPU-class devices that holds measured latency fixed, scores AP-small, includes pruning and compares two current model families. This paper provides that test, with every rule of the protocol stated. Throughout, a \emph{cell} is one model at one input resolution, runtime and precision, measured over the whole test set; an \emph{equal-latency pair} is a compressed cell and a baseline cell whose median latencies differ by at most 10\,\% (Section~\ref{sec:method}).
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item \textbf{Equal-latency evaluation.} A measurement protocol for equal-latency comparison on edge CPUs (end-to-end latency, a 10\,\% pairing rule, a clock lock with throttling reported by the measured clock, a drift check) and its application to YOLO11s and YOLO26s on VisDrone with AP-small (Sections~\ref{sec:method} and~\ref{sec:resA}).
+\item \textbf{Main result.} On the Pi 5, spending INT8's saving on input resolution gains 0.0044 to 0.0145 AP-small in all five pairs, whereas spending pruning's saving on resolution loses in all six (Section~\ref{sec:resA}). A phone gives larger but provisional gains (Section~\ref{sec:phone}).
+\item \textbf{NMS at the edge.} A measurement of post-processing time against scene density, at the deployment and the evaluation confidence thresholds, and of what YOLO26's NMS-free head is worth (Section~\ref{sec:nms}).
+\item \textbf{YOLO11s against YOLO26s on a device,} where prior comparisons we found are on desktop GPUs (Section~\ref{sec:c}).
+\item \textbf{INT8, recipe and runtime.} The INT8 speed-up is the same under two weight recipes, but accuracy is not: a diagnosed per-tensor weight problem in YOLO26s's box branch is removed by per-channel weights, and a different runtime (NCNN FP16) beats INT8 outright (Section~\ref{sec:d}).
+\item \textbf{A calibrated null on small objects.} Compression hurts small objects more than aggregate AP, but modestly: 1.13 to 1.47 times, under a 2$\times$ bar set before the test (Section~\ref{sec:small}).
+\end{enumerate}
+We claim the controlled measurement and its accounting, not the idea, and not statistical significance: every cell is a single training seed and a single pass, without confidence intervals, and the two smallest INT8 gains are only about twice the training-seed spread we measured (Section~\ref{sec:resA}).
+
+%% =====================================================================
+\section{Related Work}
+\textbf{Small objects in aerial imagery.} VisDrone is the standard benchmark for drone detection \cite{zhu2022}; its small objects are the hard case, as in the COCO size splits \cite{lin2014} and the large-scale small-object benchmarks \cite{cheng2023}. Slicing \cite{akyon2022} and larger inputs both trade latency for small-object recall. Recent YOLO-based aerial detectors add modules for small objects, for example I-YOLOv11n \cite{ma2025} and MD-YOLO \cite{zhang2026}; both report accuracy against FLOPs, parameters and frame rates on a Jetson or a desktop GPU, and neither holds measured latency fixed while varying the compression.
+
+\textbf{Spending compression on resolution.} The closest prior work is Plastiras \emph{et al.} \cite{plastiras2020}, who combine 8-bit quantization with selective tile processing to detect objects in higher-resolution frames with a quantized model on the ARM CPU cores of a Jetson TX2; their evaluation is on a purpose-built single-class UAV pedestrian set of 1,500 images, with, as far as we can tell, no AP-small, no formal latency matching and no pruning. Vandersteegen \emph{et al.} \cite{vandersteegen2019} optimise YOLOv3-style detectors for a surveillance UAV with half-precision and 8-bit inference on a Jetson TX2 and Xavier: on the VisDrone2018 validation set mAP50 is 45.3 at input width 608 and 56.8 at 960, and the fastest model runs in about 12\,ms at 608 and about 26\,ms at 960 on the Xavier, so resolution is bought with latency there too. They do not frame matched latency, report AP-small, prune, or use a CPU device. A device-level benchmark by Rey \emph{et al.} \cite{rey2025} runs YOLOv8n and YOLOv8s on a Raspberry Pi 5 and two Jetson boards for drone applications and reports accuracy, speed, energy and the effect of post-training quantization; it compares devices and models, not compressed and uncompressed models at matched latency. We differ in using CPU-class devices, matched measured latency, AP-small, a pruning arm, and two model families.
+
+\textbf{Compression and small objects.} Small objects losing more than the aggregate under integer-only post-training quantization is reported for lightweight detection transformers on VisDrone test-dev, where AP-small falls 1.26 to 1.36 times as much, in relative terms, as AP (our computation from their Table~3) \cite{le2026}. For pruning, Choi and Tian's tables on driving data show the same pattern for a prior channel-pruning baseline: at a pruning rate of 0.4 on a COCO-derived traffic set, YOLOX-S loses 15.9\,\% of its small-object AP but 9.0\,\% of its mAP at IoU 0.5 (our computation from their Table~III), which their saliency-guided criterion is designed to avoid \cite{choi2023}. I-YOLOv11n states that layer-adaptive pruning attenuates the small-target response on UAV imagery, without an isolating ablation \cite{ma2025}. We add a controlled measurement on YOLO11s and YOLO26s with a pre-set verdict bar.
+\textbf{NMS-free heads and runtimes.} YOLOv10 introduced the one-to-one head that removes NMS \cite{wang2024}; YOLO26 keeps a dual head, and its exporter falls back to the one-to-many head with NMS on several edge formats \cite{jocher2026}; DETR-style detectors make the same argument against NMS \cite{zhao2023}. A GPU comparison on VisDrone finds YOLO26s ahead of YOLO11s (20.0 against 19.2 mAP50-95, trained from scratch) \cite{zhang2026}. On a Pi 5, Marasini and Zhou found OpenVINO/NNCF INT8 \emph{slower} than FP32 and named runtime dependence as future work \cite{marasini2026}. We measure the cost of NMS at the edge against scene density, YOLO11s against YOLO26s on devices, and INT8 across runtimes.
+
+%% =====================================================================
+\section{Study Design and Method}\label{sec:method}
+Table~\ref{tab:rules} lists every rule and assumption. All were fixed before the matched measurements except those marked $^\ast$, which were decided during the study (after a pilot or after earlier sessions); the text says when and why. Fig.~\ref{fig:pipeline} gives the overview: models are trained on VisDrone, compressed into five configurations, exported to three runtimes, run on two devices, and every cell's latency and accuracy come from the same pass, so that compressed and baseline cells can be paired at equal latency.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/fig_pipeline.png}
+\caption{Method overview. YOLO11s and YOLO26s are fine-tuned from COCO weights on VisDrone2019-DET train at input sizes 640, 960 and 1280, and each checkpoint is compressed into five configurations (baseline FP32 as trained; INT8 post-training quantization with per-channel weights; 30\,\% channel pruning; distillation from a medium-scale teacher; and a combination of pruning, distillation and INT8). The models are exported to ONNX Runtime, OpenVINO and NCNN, run on a Raspberry Pi 5 and a Galaxy M34 phone, and one pass over test-dev yields both the median latency per image and AP and AP-small. A compressed cell at a larger input and a baseline cell at a smaller input on the same device form an equal-latency pair when their median latencies are within 10\,\%; the verdict is the AP-small difference of the pair. Distilled models have the baseline's architecture, save no latency and so never enter a pair; the phone's latency is provisional.}\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Data and evaluation}
+\textbf{Dataset and splits.} VisDrone2019-DET \cite{zhu2022} was downloaded from the Ultralytics mirror and verified against archive hashes: train 6,471, val 548 and test-dev 1,610 images, 10 evaluated classes; ``ignored regions'' and ``others'' are dropped. Training uses train only; model selection and INT8 calibration use val; every reported accuracy is on test-dev, and nothing was tuned on it. The test-challenge split is not used. Val and test-dev differ by a consistent $\approx$6 points of AP50, so numbers must not be compared across splits.
+
+\textbf{Metric.} Accuracy is COCO-style AP (on a 0 to 1 scale; differences are absolute) over the 10 classes from faster-coco-eval, with 101-point interpolation, maxDets $=500$ (the official VisDrone cap), native-pixel area ranges, detection confidence threshold 0.001 (the \emph{evaluation threshold}) and NMS IoU 0.7. Every AP in this paper comes from this one scorer rather than the library validator's headline number, which drops the area splits and integrates differently; it reproduces, to all digits, an earlier validator-based evaluation of the same artefacts (ONNX Runtime FP32 18.76 AP and 9.04 AP-small in percent). The metric is \emph{not} the official VisDrone toolkit's: that toolkit drops detections falling mostly inside ignored regions (we count them as false positives), weights class APs by image frequency (we average them) and integrates with all-point interpolation, so our values read low against it and should not be compared with toolkit numbers \cite{du2019}. \textbf{AP-small} is COCO AP over objects below $32\times32$ pixels, and is the primary metric; no test-dev object changes its COCO size bucket between 640 and 1280 pixels (0 of 75,102), so each input resolution is scored against its own ground truth.
+
+\textbf{Heads.} Every cell scores the one-to-many head with external NMS, for both families, because that is the head most edge paths run. YOLO26's NMS-free head is scored only in clearly labelled extra cells (Section~\ref{sec:nms}).
+
+\subsection{Models, training and configurations}
+\textbf{Study models.} YOLO11s \cite{jocher2024} and YOLO26s \cite{jocher2026}, both small-scale, from COCO-pretrained initialisation, trained with Ultralytics 8.4.149.
+
+\textbf{Training recipe.} 100 epochs, SGD (learning rate 0.01, final factor 0.01, momentum 0.937, weight decay 0.0005, 3 warm-up epochs, nominal batch 64), no early stopping, default augmentation written out explicitly (mosaic on, closed for the last 10 epochs; no mixup), AMP, 4 data workers, seed 0, on one Tesla T4 per run. The optimiser is pinned because the library's automatic choice switches between optimisers at a run-length boundary, which would have silently differed between 100-epoch baselines and 30-epoch recovery runs. The per-GPU batch is held constant at each input resolution (24, 8 and 6 at 640, 960 and 1280). The checkpoint with the best validation fitness is kept.
+
+\textbf{Input resolutions and checkpoints.} Baselines are trained at 640, 960 and 1280, giving six checkpoints; the figures label them A1, B1, B3 for YOLO11s (trained at 640, 960, 1280) and A2, B2, B4 for YOLO26s. All compression is applied to these checkpoints. To obtain pairs near equal latency, the 960 and 1280 checkpoints are also run at 800 and 1120, with no retraining. Such cells (\emph{untrained input resolution}, marked \untr) are somewhat less accurate than a model run at its trained size.
+
+\textbf{Configurations.} Five are defined: \emph{baseline}, no compression step; \emph{quantized}, INT8 post-training quantization with calibration; \emph{pruned}; \emph{distilled}; \emph{combined} (pruned, recovered with a teacher, then INT8). Pruned models use Torch-Pruning's dependency-graph structured channel pruning \cite{fang2023} with uniform L2-magnitude importance \cite{li2017}, a pruning ratio of 30\,\% of channels (rounded to multiples of 8), one shot, then 30 epochs of recovery with the baseline recipe. Blocks that contain attention, and the detection head and neck outputs, are not pruned. The ratio counts channels, not parameters: parameters fall by 40.1\,\% for YOLO11s (9.43\,M to 5.64\,M; 21.7 to 12.2 GFLOPs) and 32.3\,\% for YOLO26s (10.01\,M to 6.77\,M). Pruned cells exist at 640 and, for the equal-latency comparison, at 960. Distilled models are trained at 640 from the same initialisation with the library's feature-based distillation (loss weight 6.0) from a medium-scale teacher of the same family (YOLO11m or YOLO26m, 100 epochs at 640; teachers are never deployed) \cite{hinton2015}. Because a distilled model has the baseline's architecture it saves no latency and is never the compressed side of a pair. Combined models prune the 640 baseline as above, recover for 30 epochs with the teacher, then quantize.
+
+\subsection{Export, precision and INT8 recipes}
+Models are exported on an x86-64 laptop to ONNX Runtime, OpenVINO and NCNN. A baseline runs at its runtime's default precision with no compression step from us; FP16 is therefore a baseline wherever it is the runtime's default (NCNN on the Pi 5, whose Cortex-A76 cores compute in FP16), never a ``quantized'' cell. The precision is recorded from what the runtime actually computes in, not from file names. OpenVINO is forced to true FP32; without that its CPU plugin lowers FP32 to FP16 on ARM. OpenVINO's ARM plugin compiled our INT8 model with no integer layer (45 convolutions in FP16 and 43 in FP32), so \emph{the Pi 5 has no OpenVINO INT8 cell}.
+
+\textbf{INT8 recipes.} INT8 is static post-training quantization with a QDQ graph (INT8 weights and activations, min-max activation scales) over all Conv, Gemm and MatMul nodes, head included, calibrated on all 548 val images at the export resolution \cite{jacob2018,krishnamoorthi2018}. \emph{Stock} is the library default: one weight scale per tensor. After stock results showed YOLO26s losing 14.1 to 20.3\,\% of its AP against 3.9 to 10.3\,\% for YOLO11s, we traced the loss to the 32-channel box branch of its head, whose channels' weight ranges differ by 4 to 10$\times$, so a shared scale rounds small channels away. The \emph{per-channel} recipe re-stores each convolution's weights per output channel (symmetric, absmax/127) and the INT32 bias at input scale times weight scale, keeping the stock graph, activation scales and calibration unchanged. On the laptop at 800 pixels it brings YOLO26s from $-16.6$ to $-6.6$\,\% AP and moves YOLO11s from $-6.6$ to $-6.4$\,\%. This recipe was therefore adopted \emph{after} seeing the stock results; we report both, and the per-channel cells are the primary result (an equal-latency pair uses the per-channel cell when both exist). YOLO26s at 1280 has no INT8 cell: its calibration needed more memory than the laptop had free.
+
+\subsection{Platforms and runtimes}
+\textbf{Raspberry Pi 5.} 4\,GB, Raspberry Pi OS Lite 64-bit (Debian 12), Python 3.11.2, ONNX Runtime 1.31.0, OpenVINO 2026.4.1, NCNN 1.0.20260526, NumPy 2.4.6, OpenCV 5.0.0. The CPU governor is \emph{performance}, no desktop session runs, and a 4-pin fan sits on the fan header. \textbf{Every Pi 5 number is at a 2000\,MHz clock lock}: at the stock 2400\,MHz a full cell settled at 81\,$^\circ$C and hit the firmware's soft temperature limit, and the lock removes that at a cost of about 9\,\% latency (355.7 to 388.5\,ms). Absolute latencies are therefore not those of a stock board. Room temperature was 26 to 28\,$^\circ$C (read manually).
+
+\textbf{Galaxy M34.} Samsung SM-M346B (Exynos 1280: two Cortex-A78 and six Cortex-A55 cores), Android 16, Termux, Python 3.14.8, ONNX Runtime 1.31.1 (1.31.0 and OpenCV 4.14.0 for two early cells), plugged in, screen on, with a wake lock. It runs ONNX Runtime only. The clock cannot be locked and no CPU temperature or clock is readable, so it has no throttle signal. The runner's CPU set was logged every 10\,s and stayed on all eight cores except for one ten-minute episode in one session.
+
+\subsection{Measurement protocol}
+One \emph{cell} is one full pass over all 1,610 test-dev images, at batch 1 in a single stream, which saves both detections and per-image times, so that accuracy and latency come from the same pass. \textbf{Latency} is the median over images of pre-processing (resize, letterbox, normalise), one runtime call, and post-processing (decode, NMS, rescale) at the \emph{deployment threshold} 0.25; reading and decoding the file is excluded. This is a single-stream, batch-1 scenario in the sense of MLPerf Inference \cite{reddi2020}, but we report the median rather than a tail percentile (per-image 95th percentiles are recorded but not used), and FLOPs appear only descriptively. Post-processing is timed twice per image on the same output, at 0.001 (detections saved for accuracy) and at 0.25 (timed only), both with NMS at IoU 0.7 and in alternating order so that neither always gets a warm cache. Each cell uses 4 threads and 20 untimed warm-up images; the thread count matters, because ONNX Runtime's INT8 detections change with it (on the laptop, 4 threads gave AP-small 0.0765 where 8 gave 0.0774). Accuracy is scored on the laptop from the saved detections; for exported artefacts the validator uses square letterboxing and batch 1, so a quantized artefact is always compared with an FP32 export of the same format and resolution, never with the checkpoint.
+
+\textbf{Sessions.} A \emph{session} runs a plan of cells in an order shuffled once with a fixed seed. Before each cell the CPU must be below 50\,$^\circ$C or 3 minutes must pass (with the fan the Pi idles near 50\,$^\circ$C, so the gate mostly acts as a cool-down; the phone waits a fixed 3 minutes). The \emph{drift check} runs a reference cell, YOLO11s ONNX Runtime FP32 at 640 on the first 200 images, at the start and end of every session; if its median moves by more than 3\,\%, the session's cells are flagged for re-run. A crashed cell is run again once. On the Pi 5, the soft throttle at the lock is accepted and reported per cell: the first five sessions re-ran each throttled cell once and kept both attempts, but in four of them only 1 of 16 re-runs cleared the flag and medians moved by $-3.6$ to $+1.9$\,\%, so the last two sessions kept the single attempt. Throttling is reported by the measured clock (images below 2000\,MHz and median clock, read after each image's timing), because the firmware flag is sampled only every 50th image. When a cell was measured more than once, the latest run is used.
+
+\textbf{Equal-latency pair rule.} Two cells form a pair if they share platform, model, runtime and head, the compressed one has the larger input, and their median latencies differ by at most 10\,\% of the smaller. The 10\,\% tolerance is a convention fixed in advance, not derived; we report every pair the rule yields. On the phone both cells must come from the same session. Differences are compressed minus baseline.
+
+\begin{table*}[!t]
+\caption{Protocol rules and assumptions. Rows marked $^\ast$ were decided during the study, after a pilot or after earlier sessions.}\label{tab:rules}
+\centering\scriptsize
+\renewcommand{\arraystretch}{1.05}
+\begin{tabular}{@{}p{0.17\textwidth}p{0.80\textwidth}@{}}
+\toprule
+Rule & Setting \\
+\midrule
+Splits & train 6,471 (training); val 548 (selection, calibration); test-dev 1,610 (all reported accuracies; never tuned on). test-challenge unused. \\
+Training & COCO-pretrained; 100 epochs; SGD, lr 0.01, momentum 0.937; seed 0 for every cell; default augmentation, no mixup; batch per GPU 24/8/6 at 640/960/1280; one T4; 3 seeds only for the 640 baselines (noise reference). \\
+Training stack & Ultralytics 8.4.149, faster-coco-eval 1.8.0, PyTorch 2.14.0 (CUDA 13.0), Python 3.13 on the training machine. \\
+Pruning & structured, uniform 30\,\% of channels, multiples of 8, one shot, 30-epoch recovery; attention blocks and head not pruned. \\
+Distillation & feature-based, weight 6.0, same-family medium teacher trained 100 epochs at 640; 640 only. \\
+Input resolutions & 640 (main grid); 960, 1280 baselines; 800, 1120 are the 960/1280 checkpoints run untrained (\untr). \\
+INT8$^\ast$ & static QDQ post-training quantization, min-max, 548 val images at export resolution; stock (per-tensor) and per-channel weights; per-channel is the primary result. \\
+Precision$^\ast$ & baseline = runtime default (NCNN FP16 on the Pi 5); OpenVINO forced to FP32; no OpenVINO INT8 on the Pi 5. \\
+Runtime versions & ONNX Runtime 1.31.0 (phone 1.31.1), OpenVINO 2026.4.1, NCNN 1.0.20260526. \\
+Threads, warm-up & 4 threads; 20 untimed warm-up images; batch 1; one pass over 1,610 images per cell. \\
+Latency & median per image of pre-processing + network + post-processing (threshold 0.25); file decoding excluded. \\
+Thresholds & Accuracy: confidence 0.001 (evaluation threshold); latency: 0.25 (deployment threshold); NMS IoU 0.7 in both; maxDets 500; one-to-many head. \\
+Scorer & faster-coco-eval, area splits at maxDets 500; not the official toolkit; reproduces an earlier validator-based evaluation of the same artefacts exactly. \\
+Clock, cooling$^\ast$ & Pi 5 locked at 2000\,MHz, fan; throttling reported by images below 2000\,MHz and median clock. \\
+Start gate & CPU below 50\,$^\circ$C or 3 min; phone fixed 3 min. \\
+Order & shuffled once per session, fixed seed. \\
+Drift check$^\ast$ & reference run at start and end, limit $\pm$3\,\%; failure flags the session. Pi 5: six of seven sessions passed; one was flagged and kept (Section~\ref{sec:threats}). Phone: reported, not enforced. \\
+Re-runs$^\ast$ & crash: once. Throttle: re-run in the first five Pi 5 sessions only, both attempts kept, last used. Latest run wins. \\
+Equal-latency pair & same platform/model/runtime/head; compressed at larger input; medians within 10\,\% of the smaller; phone: same session. The per-channel INT8 cell is used when both recipes exist; distilled cells are never the compressed side. \\
+Small-object bar & set before any INT8 or pruned result: ratio of relative AP-small drop to relative AP drop $<$1.3 absent, 1.3--2 weak, $\ge$2 with a paired-bootstrap interval excluding 0 confirmed; AP-large never decides. \\
+Scope cuts$^\ast$ & Pi 4B, Jetson, pair-level energy: cut. YOLO26s INT8 at 1280: cut. Bootstrap intervals on pairs: not run. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+%% =====================================================================
+\section{Results}
+
+\subsection{Result A: equal-latency comparisons on the Pi 5}\label{sec:resA}
+Table~\ref{tab:ladder} gives the baselines' ladder; Table~\ref{tab:pairs} the equal-latency pairs. \emph{Spending an INT8 saving on input resolution paid off in every ONNX Runtime pair, for both models.} INT8 at the larger input beat the FP32 baseline by 0.0044 to 0.0145 AP-small (3.2 to 16.1\,\% of the baseline's AP-small), and AP rose as well (0.0027 to 0.0178). The gain shrinks as the resolution grows: one step up from 640 gives $+0.0145$ (YOLO11s), from 800 $+0.0096$ and $+0.0125$, from 960 $+0.0049$ and $+0.0044$. The gain sits in small objects: AP-small rises in all five pairs, while AP-large falls in three (by 0.0010 to 0.0190), so these gains are not an artefact of a better large-object score. \emph{Spending a pruning saving on resolution lost in every pair}: pruned models at 960 against the baseline at 800 lose 0.0042 and 0.0027 AP-small on ONNX Runtime and OpenVINO, and 0.0035 and 0.0032 on NCNN (FP16), at gaps of 0.0 to 9.6\,\%; AP falls by 0.0117 to 0.0135. The YOLO26s pruned cell on ONNX Runtime was itself flagged throttled, but the OpenVINO and NCNN pairs, which are mostly unthrottled, show the same sign and size. Fig.~\ref{fig:pairs} shows both results.
+
+Why INT8 wins is visible in Table~\ref{tab:three}. Starting from the same (throttled) FP32 model at 960, three ways buy 1.4 to 1.6$\times$ speed: INT8 costs 7.8\,\% (YOLO11s) and 5.9\,\% (YOLO26s) of AP-small, running at the smaller input 800 costs 14.8 and 14.9\,\%, and pruning costs 17.9 and 16.9\,\%. INT8 is the cheapest speed per point of small-object accuracy, so its saving can be spent on pixels and still come out ahead; pruning costs more than simply lowering the resolution, so its saving cannot. On OpenVINO, whose cells were mostly unthrottled, the 800 and pruned options both buy about 1.5$\times$ and the ranking is the same.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.66\textwidth]{figures/fig_a_pi5.png}
+\caption{Equal-latency comparisons on the Raspberry Pi 5 (AP-small against median latency per image, ONNX Runtime). (a, b) Lines join each model's FP32 baselines from 640 to 1280 pixels; labelled markers are compressed cells (squares: INT8 with per-channel weights; triangles: 30\,\% pruned), connected to the baseline they are paired with. Hollow markers run a checkpoint at an input resolution it was not trained at. (c) The AP-small difference, compressed minus baseline, of every equal-latency pair on all three runtimes, with the latency gap at right. Right of zero means the compressed model at the larger input finds more small objects at the same latency; INT8 pairs are right of zero and every pruned pair left of it. \dag: the baseline of the pair, or the labelled cell, was flagged throttled (FP32 cells only).}\label{fig:pairs}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Equal-latency pairs on the Pi 5, ONNX Runtime. ``Apart'' is the latency gap in \% of the smaller. $\Delta$ is compressed minus baseline; in parentheses, the same pair with the stock INT8 cell. \untr: a checkpoint run at an input resolution it was not trained at. \S: that stock cell was measured in a session whose latencies are about 6\,\% high. Every baseline here was flagged throttled (351 to 1,377 of 1,610 images below 2000\,MHz); no INT8 cell had an image below 2000\,MHz. ``Same weights'': both cells are the same trained model. The additional pruned pairs on OpenVINO (gaps 0.0 and 4.0\,\%) and NCNN (2.1 and 1.1\,\%) have $\Delta$AP-small $-0.0042$, $-0.0027$ and $-0.0035$, $-0.0032$.}\label{tab:pairs}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrlrrccc@{}}
+\toprule
+Model & Compressed & ms & Baseline & ms & Apart (\%) & $\Delta$AP-small & $\Delta$AP & Same weights \\
+\midrule
+YOLO11s & INT8@800\untr & 416.2 & FP32@640 & 389.8 & 6.8 & +0.0145 (+0.0137) & +0.0178 & no \\
+YOLO11s & INT8@960 & 617.2 & FP32@800\untr & 629.9 & 2.1 & +0.0096 (+0.0095) & +0.0049 & yes \\
+YOLO11s & INT8@1120\untr & 832.0 & FP32@960 & 909.7 & 9.3 & +0.0049 (+0.0025\S) & +0.0027 & no \\
+YOLO11s & Pruned@960 & 574.6 & FP32@800\untr & 629.9 & 9.6 & \mn0.0042 & \mn0.0135 & no \\
+YOLO26s & INT8@960 & 646.0 & FP32@800\untr & 611.9 & 5.6 & +0.0125 (+0.0008) & +0.0077 & yes \\
+YOLO26s & INT8@1120\untr & 880.6 & FP32@960 & 926.5 & 5.2 & +0.0044 (\mn0.0140\S) & +0.0063 & no \\
+YOLO26s & Pruned@960 & 571.7 & FP32@800\untr & 611.9 & 7.0 & \mn0.0027 & \mn0.0119 & no \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[!t]
+\caption{Three ways to buy speed at 960 pixels (ONNX Runtime FP32 baseline on the Pi 5). Speed-up is baseline latency over the option's; loss is relative to the baseline's AP-small and AP. \untr: untrained input resolution.}\label{tab:three}
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Option & Speed-up & AP-small loss & AP loss \\
+\midrule
+YOLO11s & INT8 (per-channel) & 1.47$\times$ & 7.8\,\% & 6.4\,\% \\
+ & Input 800\untr & 1.44$\times$ & 14.8\,\% & 8.4\,\% \\
+ & Pruned 30\,\% & 1.58$\times$ & 17.9\,\% & 14.1\,\% \\
+\midrule
+YOLO26s & INT8 (per-channel) & 1.43$\times$ & 5.9\,\% & 4.7\,\% \\
+ & Input 800\untr & 1.51$\times$ & 14.9\,\% & 7.9\,\% \\
+ & Pruned 30\,\% & 1.62$\times$ & 16.9\,\% & 12.8\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Recipe dependence.} With the stock recipe two of the YOLO26s pairs flip: INT8 at 960 against FP32 at 800 gives $+0.0008$ (a tie) and INT8 at 1120 against FP32 at 960 gives $-0.0140$. The per-channel fix is what makes the claim hold for both models; the YOLO11s pairs barely move.
+
+\textbf{How much can the gains be trusted?} (i)~\emph{Throttled baselines.} Every ONNX Runtime baseline in an INT8 pair was flagged throttled, while no INT8 cell was. A throttled latency is, if anything, high, so it can inflate INT8's speed-up. A throttled baseline is also nearer to the INT8 cell than an unthrottled one would be, which matters for the two pairs in which INT8 is slower than its baseline (INT8 at 800 against FP32 at 640, and YOLO26s INT8 at 960 against 800). The 640 baseline's 389.8\,ms is within 0.3\,\% of an unthrottled pilot run (388.5\,ms), which puts that pair at 7.1\,\%; for the other, the 800 baseline would have to be 4.0\,\% faster to leave the 10\,\% window, against re-run effects of $-3.6$ to $+1.9$\,\%. (ii)~\emph{Untrained resolutions.} Every pair has a cell at 800 or 1120. Where it is the compressed cell (three pairs) the gain is understated; where it is the baseline (two pairs, which also share weights) the gain may be overstated. (iii)~\emph{Noise.} Each cell is one seed and one pass. As a reference, three seeds of the 640 baselines on test-dev (checkpoints, GPU evaluation) span 0.0027 AP-small for YOLO11s and 0.0022 for YOLO26s. The two smallest gains (0.0049 and 0.0044) are 1.8 and 2.0 times those spans: a yardstick, not a test. The two pairs that share weights carry no training-seed noise, only test-set noise, which a bootstrap probe on one other pair put at a standard deviation of about 0.001.
+
+\subsection{The phone: larger gains, provisional latency}\label{sec:phone}
+INT8 is about twice as fast on the phone, so it buys a bigger step in resolution (Table~\ref{tab:phone}, Fig.~\ref{fig:phone}). Three pairs satisfy the pair rule within one session, with gains of 0.0251 to 0.0355 AP-small (against 0.0044 to 0.0145 on the Pi 5). The phone's latency is provisional: all four of its sessions failed the 3\,\% drift check (by 4.9, 3.4, 5.9 and 8.4\,\%), and most cells start fast and step up by 5 to 15\,\% after a few minutes. We kept the sessions, reported the drift and do not claim a latency difference smaller than a session's drift. We call a pair \emph{robust to drift} if its gap plus its session's drift stays within 10\,\%: only the YOLO26s pair (3.8 + 5.9) is; the other two (8.6 + 4.9 and 5.7 + 5.9) might leave the window. A fourth candidate, INT8 at 1280 against FP32 at 960, was 11.1\,\% apart and is not a pair. The phone's accuracy equals the Pi 5's to four digits, since the exported models are the same.
+
+\begin{table}[!t]
+\caption{Equal-latency pairs on the Galaxy M34 (ONNX Runtime, per-channel INT8 against FP32). ms: median latency, compressed / baseline. Gap: latency gap in \% of the smaller. Drift: the failed drift check of the pair's session. $\Delta$AP-s: AP-small difference, compressed minus baseline. ``Robust'': gap plus drift is within 10\,\%. Latency is provisional.}\label{tab:phone}
+\centering\scriptsize
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{@{}llrrcc@{}}
+\toprule
+Input (INT8/FP32) & ms & Gap (\%) & Drift (\%) & $\Delta$AP-s & Robust \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{YOLO11s}} \\
+960/640 & 733.5/675.2 & 8.6 & 4.9 & +0.0355 & no \\
+1120/800 & 987.0/1043.7 & 5.7 & 5.9 & +0.0251 & no \\
+\multicolumn{6}{@{}l}{\emph{YOLO26s}} \\
+1120/800 & 1045.1/1007.3 & 3.8 & 5.9 & +0.0252 & yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.72\columnwidth]{figures/fig_a_m34_panel_a.png}
+\caption{Galaxy M34 (ONNX Runtime): AP-small against median latency per image for FP32 baselines (lines; blue YOLO11s, orange YOLO26s) and per-channel INT8 cells (squares); grey connectors join each equal-latency pair of Table~\ref{tab:phone}. Horizontal bars are the drift of each cell's session, so a latency difference smaller than a bar is not a difference. Hollow markers: untrained input resolution. The grey ground marks the latency as provisional.}\label{fig:phone}
+\end{figure}
+
+\subsection{Result B: what NMS costs}\label{sec:nms}
+Table~\ref{tab:nms} compares YOLO26s's one-to-many head with its NMS-free head on four same-runtime pairs at 640. \emph{At the deployment threshold NMS costs about 1\,ms}: the one-to-many head's post-processing is 1.07 to 1.12\,ms against 0.15 to 0.18\,ms, a saving of 0.89 to 0.97\,ms, and 0.29 to 0.40\,\% of latency (the NMS-free head's is 0.04 to 0.07\,\%). At the evaluation threshold 0.001 it is 14.8 to 15.6\,ms, but that is the scoring pass, not a deployed one. \emph{The NMS-free head does not pay for itself on the Pi 5}: its network is 2.9 to 9.2\,ms slower, so its end-to-end latency is longer in all four pairs, by 2.1 and 3.2\,ms in the two unthrottled INT8 pairs (3.9 and 8.4\,ms in the throttled FP32 pairs), and its AP is 0.0008 to 0.0056 lower; its AP-small is unchanged to 0.0005 in three pairs and 0.0073 higher in the stock-INT8 pair. We do not know why the one-to-one head's network is slower.
+
+Post-processing time grows with the number of objects (Fig.~\ref{fig:nms}). Binned by ground-truth objects per image (1 to 461, median 36), the deployment-threshold time on INT8 rises from 0.58\,ms (images with 1 to 11 objects) to 2.29\,ms (88 to 461), 1.15 to 1.23\,ms per 100 objects across the four pairs; even there it is 0.8\,\% of the latency. At 0.001 it rises from 7.8 to 19.5\,ms, steeply up to about 25 objects; the number of candidates entering NMS explains it better than the object count ($r=0.82$ to 0.84 against 0.61 to 0.64). The NMS-free head's time is flat at the timer's resolution, with no trend in the objects. Its price therefore depends on the device and on the confidence threshold, and on a Pi 5 at deployment settings it is small.
+
+\begin{table*}[!t]
+\caption{Post-processing and latency of YOLO26s's one-to-many head against its NMS-free head at 640 on the Pi 5 (median ms, one-to-many / NMS-free). $^t$: both heads' cell was flagged throttled. Post-processing is shown at the deployment (0.25) and evaluation (0.001) thresholds.}\label{tab:nms}
+\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Runtime and precision & Post at 0.25 & Post at 0.001 & Latency & AP & AP-small \\
+\midrule
+ONNX Runtime FP32$^t$ & 1.11 / 0.17 & 15.35 / 0.20 & 383.1 / 386.9 & 0.1943 / 0.1891 & 0.0995 / 0.0991 \\
+ONNX Runtime INT8, stock & 1.10 / 0.18 & 15.27 / 0.20 & 275.9 / 279.1 & 0.1549 / 0.1540 & 0.0698 / 0.0770 \\
+OpenVINO FP32$^t$ & 1.12 / 0.15 & 15.59 / 0.16 & 302.2 / 310.5 & 0.1943 / 0.1891 & 0.0995 / 0.0991 \\
+ONNX Runtime INT8, per-channel & 1.07 / 0.18 & 14.82 / 0.20 & 277.4 / 279.5 & 0.1795 / 0.1739 & 0.0886 / 0.0881 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{figures/fig_b_nms.png}
+\caption{Post-processing time per image on the Pi 5 at 640 pixels, pooled over the one-to-many cells, binned by (a) ground-truth objects per image and (b) candidates entering NMS at threshold 0.001. Lines are bin medians and bands the interquartile range, on a log axis. The solid line is the evaluation threshold (0.001), the dashed line the deployment threshold (0.25); the horizontal band is the NMS-free head at both thresholds, pooled. Read: at deployment settings NMS takes 0.5 to 2\,ms and grows slowly with density; the evaluation pass is an order of magnitude dearer and saturates above about 25 objects.}\label{fig:nms}
+\end{figure*}
+
+\subsection{Result C: YOLO11s against YOLO26s}\label{sec:c}
+\emph{YOLO26s is slightly more accurate and slightly slower, and the latency gap grows with input resolution} (Fig.~\ref{fig:ratio}). On the two configurations without throttled cells, NCNN FP16 gives YOLO26s a latency of $+1.3$, $+3.3$, $+4.0$, $+6.1$ and $+9.0$\,\% over YOLO11s at 640, 800, 960, 1120 and 1280, and per-channel INT8 gives $+1.9$, $+3.4$, $+4.7$ and $+5.8$\,\% from 640 to 1120. YOLO26s is not a lighter model: it needs 5.0\,\% more GFLOPs at 640 (22.8 against 21.7) and 5.7\,\% at 960, so the gap stays below the FLOP gap at 640 and 960 (no FLOP count was recorded at the other sizes) and reaches 9.0\,\% at 1280; we have no explanation for the growth. The throttled ONNX Runtime and OpenVINO FP32 pairs swing from $-2.9$ to $+6.3$\,\% and $+2.8$ to $+7.5$\,\%, and should not be read.
+In accuracy, YOLO26s leads by 0.0016 to 0.0069 AP and 0.0021 to 0.0091 AP-small in FP32, and by 0.0021 to 0.0099 AP and 0.0021 to 0.0105 AP-small with per-channel INT8, at every size. Against the three-seed spreads of the 640 baselines (AP 0.0010 for YOLO11s and 0.0026 for YOLO26s; AP-small 0.0027 and 0.0022) most leads are larger but several AP-small leads are not (FP32 at 800 and 960, INT8 at 1120): the accuracy gap is real but small. With the stock recipe the order reverses, YOLO26s trailing by 0.0133 to 0.0183 AP, because stock INT8 costs it 2.0 to 2.7 times as many AP points. For the pruned, distilled and combined cells at 640, YOLO26s's latency is within $-2.8$ to $+1.6$\,\% of YOLO11s's on ONNX Runtime and NCNN. The distilled cells gain 0.0075 (YOLO11s) and 0.0036 (YOLO26s) AP over their baselines at no change in latency; the YOLO11s gain is about 7 times its seed span, the YOLO26s gain about 1.4 times.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.7\columnwidth]{figures/fig_c_ratio.png}
+\caption{Latency ratio of YOLO26s to YOLO11s against input resolution on the Pi 5, per runtime and precision; above 1.00 means YOLO26s is slower. NCNN FP16 and INT8 (clean, no image below 2000\,MHz) rise with resolution; the lines marked \dag\ include throttled cells and wander.}\label{fig:ratio}
+\end{figure}
+
+\subsection{Result D: INT8, recipe and runtime}\label{sec:d}
+\textbf{Speed-up.} On the Pi 5, ONNX Runtime INT8 is 1.38 to 1.51$\times$ faster than ONNX Runtime FP32 with per-channel weights, and 1.39 to 1.51$\times$ with stock weights, leaving out the per-channel 1120 cells, whose FP32 baseline comes from the one session that ran about 6\,\% slow (Section~\ref{sec:threats}; Table~\ref{tab:int8}, Fig.~\ref{fig:int8}); the two recipes share nodes and activation scales and differ only in weight scales. Because the FP32 side was throttled, these speed-ups are if anything high. On the phone INT8 is 1.85 to 2.03$\times$ faster (several against FP32 cells from another session, so provisional).
+
+\textbf{Accuracy.} Per-channel INT8 costs 2.2 to 9.5\,\% of AP and more of AP-small (2.5 to 13.6\,\%). YOLO11s's loss falls as the input grows (9.5\,\% at 640 to 2.2\,\% at 1280); YOLO26s's falls from 7.6 to 4.7\,\% at 960 and then 5.3\,\% at 1120. Stock INT8 costs YOLO26s 14.1 to 20.3\,\% of its AP, and per-channel weights bring this to 4.7 to 7.6\,\%, YOLO11s's level, at the same latency (within $-0.2$ to $+0.6$\,\%). The recipe, not the architecture, decided YOLO26s's INT8 cost.
+
+\textbf{Runtime.} NCNN FP16 is 1.98 to 2.28$\times$ faster than ONNX Runtime FP32 and OpenVINO FP32 1.20 to 1.33$\times$ (baselines, Table~\ref{tab:ladder}). NCNN's FP16 costs 0.0009 to 0.0019 AP against FP32, but \emph{NCNN FP16 beats ONNX Runtime INT8 at every size}: 28 to 37\,\% less latency and 0.0045 to 0.0169 more AP (0.0024 to 0.0114 more AP-small). At 1120 the margin reads 28\,\% because the NCNN cell is from the slow session, so it understates NCNN. Since NCNN's gain bundles the runtime with its FP16 arithmetic, we cannot separate them.
+
+\begin{table}[!t]
+\caption{Baseline ladder on the Pi 5: median latency (ms) per runtime, and ONNX Runtime FP32 accuracy. ORT is ONNX Runtime; its INT8 uses per-channel weights. $^t$: the cell was flagged throttled. \untr: untrained input resolution. The 1120 FP32, OpenVINO and NCNN cells come from a session whose latencies are about 6\,\% high.}\label{tab:ladder}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llrrrrcc@{}}
+\toprule
+Model & Input & ORT FP32 & OpenVINO & NCNN FP16 & ORT INT8 & AP & AP-small \\
+\midrule
+YOLO11s & 640 & 389.8$^{t}$ & 294.0 & 171.5 & 272.3 & 0.1875 & 0.0904 \\
+YOLO11s & 800\untr & 629.9$^{t}$ & 474.6 & 276.8 & 416.2 & 0.2190 & 0.1163 \\
+YOLO11s & 960 & 909.7$^{t}$ & 712.6$^{t}$ & 411.3 & 617.2 & 0.2392 & 0.1365 \\
+YOLO11s & 1120\untr & 1315.4$^{t}$ & 1012.5$^{t}$ & 596.8 & 832.0 & 0.2541 & 0.1495 \\
+YOLO11s & 1280 & 1695.1$^{t}$ & 1308.2$^{t}$ & 775.7 & 1153.2 & 0.2652 & 0.1619 \\
+\midrule
+YOLO26s & 640 & 383.1$^{t}$ & 302.2$^{t}$ & 173.8 & 277.4 & 0.1943 & 0.0995 \\
+YOLO26s & 800\untr & 611.9$^{t}$ & 489.6 & 286.0 & 430.3 & 0.2218 & 0.1184 \\
+YOLO26s & 960 & 926.5$^{t}$ & 766.3$^{t}$ & 427.9 & 646.0 & 0.2408 & 0.1391 \\
+YOLO26s & 1120\untr & 1397.8 & 1082.7$^{t}$ & 633.4 & 880.6 & 0.2610 & 0.1536 \\
+YOLO26s & 1280 & 1675.1$^{t}$ & 1400.7$^{t}$ & 845.3 & -- & 0.2690 & 0.1659 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[!t]
+\caption{INT8 against FP32, ONNX Runtime. Per-channel (stock) values. Speed-up on the Pi 5 and, for per-channel, on the phone (some against FP32 from another session). AP and AP-small are relative changes. At 1120 the per-channel cell would be compared with FP32 from a slow session, so only the stock speed-up, measured within that session, is given.}\label{tab:int8}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Input & Pi 5 speed-up & Phone & AP change (\%) & AP-small change (\%) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{YOLO11s}} \\
+640 & 1.43 (1.43) & 2.01 & \mn9.5 (\mn10.3) & \mn13.6 (\mn15.0) \\
+800\untr & 1.51 (1.51) & 2.03 & \mn6.3 (\mn6.8) & \mn9.8 (\mn10.5) \\
+960 & 1.47 (1.48) & 1.96 & \mn6.4 (\mn6.9) & \mn7.8 (\mn7.8) \\
+1120\untr & -- (1.49) & -- & \mn4.8 (\mn5.5) & \mn5.4 (\mn7.0) \\
+1280 & 1.47 (1.47) & -- & \mn2.2 (\mn3.9) & \mn2.5 (\mn3.7) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{YOLO26s}} \\
+640 & 1.38 (1.39) & 1.93 & \mn7.6 (\mn20.3) & \mn11.0 (\mn29.9) \\
+800\untr & 1.42 (1.42) & 1.90 & \mn6.5 (\mn16.3) & \mn8.5 (\mn19.6) \\
+960 & 1.43 (1.44) & 1.85 & \mn4.7 (\mn14.1) & \mn5.9 (\mn14.3) \\
+1120\untr & -- (1.48) & -- & \mn5.3 (\mn14.3) & \mn6.5 (\mn18.6) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.7\textwidth]{figures/fig_d_int8.png}
+\caption{INT8 against FP32 for the same checkpoint and input resolution, ONNX Runtime: (a) speed-up, (b) change in AP, (c) change in AP-small. Squares are per-channel INT8, crosses stock INT8; blue is YOLO11s, orange YOLO26s; grey connectors show what the recipe buys. The shaded rows are the phone (provisional; bars are the session drift). (u): untrained input resolution; \S: per-channel cell against FP32 from a slow session, so too high; \ddag: INT8 and FP32 from different phone sessions. Labels A1 to B4 are the checkpoints defined in Section~\ref{sec:method}.}\label{fig:int8}
+\end{figure*}
+
+\subsection{Supporting result: small-object degradation}\label{sec:small}
+The study began with the hypothesis that compression costs small objects disproportionately. We fixed a verdict bar before any INT8 or pruned result existed: relative AP-small drop over relative AP drop below 1.3 is \emph{absent}, 1.3 to 2 \emph{weak}, and 2 or more with a paired-bootstrap interval excluding 0 \emph{confirmed}. The first checks, on a laptop CPU with bootstrap intervals over test-dev images, gave a weak verdict for stock INT8 (1.40, interval 1.27 to 1.64) and an absent one for pruning (1.17, interval 0.99 to 1.32). The Pi 5 reproduces them (Table~\ref{tab:small}): \emph{no compression reaches the 2$\times$ bar}, the ratio is 1.13 to 1.47, and every row except one is weak by ratio. The recipe changes the size of the loss, not its small-object share: per-channel weights cut YOLO26s's AP drop from 20.3 to 7.6\,\% while the ratio stays at 1.44 to 1.47. Pruning costs YOLO26s's small objects more than YOLO11s's (1.31 against 1.13). The Pi 5 rows have no intervals, so they are placed by ratio and cannot be called confirmed by the rule; AP-large is the noisy bucket (a three-seed span of 2.6 points) and is not used. A combined cell mixes three steps, so its drop is not attributable to one. Because the bar was missed by INT8 (1.40 on the laptop, 1.43 to 1.47 on the Pi 5) and by pruning (1.13 to 1.31), the paper's centre moved to the equal-latency result; only the bar was pre-set, the questions of Sections~\ref{sec:resA} to~\ref{sec:d} were not pre-registered predictions.
+
+\begin{table}[!t]
+\caption{Relative drop against the model's FP32 baseline at 640 (Pi 5, ONNX Runtime) and the ratio of AP-small drop to AP drop. Bar: $<$1.3 absent, 1.3--2 weak. Last rows: laptop with bootstrap 95\,\% intervals (YOLO11s, stock INT8 and pruned).}\label{tab:small}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+& \multicolumn{3}{c}{YOLO11s} & \multicolumn{3}{c}{YOLO26s} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Compression & AP & AP-s & ratio & AP & AP-s & ratio \\
+\midrule
+Quantized, per-channel & 9.5 & 13.6 & 1.43 & 7.6 & 11.0 & 1.44 \\
+Quantized, stock & 10.3 & 15.0 & 1.45 & 20.3 & 29.9 & 1.47 \\
+Pruned & 16.1 & 18.3 & 1.13 & 18.5 & 24.2 & 1.31 \\
+Combined, per-channel & 23.1 & 30.2 & 1.31 & 25.6 & 35.2 & 1.37 \\
+Combined, stock & 24.3 & 32.9 & 1.35 & 33.9 & 45.9 & 1.36 \\
+\midrule
+Laptop, INT8 stock & 10.2 & 14.3 & 1.40 [1.27, 1.64] & \multicolumn{3}{c}{} \\
+Laptop, pruned & 17.1 & 20.0 & 1.17 [0.99, 1.32] & \multicolumn{3}{c}{} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\subsection{Supporting measurement: energy}
+A single energy check was run on the Pi 5 (2000\,MHz lock, fan): YOLO11s at 640 on ONNX Runtime, FP32 against stock INT8, one 3-minute run each on the first 100 test-dev images, after a 1-minute idle reading. Energy is the on-board PMIC rail sum (voltage times current), \emph{not wall power}; it excludes USB ports, the fan and conversion losses. INT8 used 1.14\,J per frame net of idle against 2.04\,J for FP32 (44\,\% less), at 3.62 against 2.50 frames per second. The FP32 runs reached the soft temperature limit (clock 1856 to 1966\,MHz), so the saving is probably overstated; no energy is attached to the equal-latency pairs.
+
+%% =====================================================================
+\section{Discussion and Threats to Validity}\label{sec:threats}
+\textbf{Practical reading.} For these two models on a Pi-class CPU and this dataset, the evidence says: quantize with per-channel weights, use NCNN if it is available, spend what is saved on input resolution, and do not expect NMS or the choice between the two model families to be the lever. The evidence is single-seed (below).
+
+\textbf{Statistical limits.} Every cell is one seed and one pass over test-dev, and \emph{we computed no confidence intervals} for the pairs (a paired bootstrap over images is possible from the saved per-image matches, but was not run). The three-seed spread at 640 is a yardstick, not a test, and it does not cover the compressed models. The smallest INT8 gains (0.0044 to 0.0049) are within a factor of about two of that spread. One dataset (VisDrone), two small models, one pruning recipe at one ratio with a short recovery, and CPU-only devices limit generality: other pruning methods might do better, and a Jetson-class GPU device was planned and cut, so we make no claim about either.
+
+\textbf{Throttling and session offsets.} Twenty-four of 74 Pi 5 cells were flagged throttled, all FP32. No INT8 or NCNN cell ran any image below 2000\,MHz, so INT8-against-NCNN comparisons are clean while INT8-against-FP32 speed-ups are probably high. One session (1120 pixels) ran about 6\,\% slow across all its cells, measured later against cells common to both sessions (6.2 to 7.1\,\% at 1120); it stays as measured and flagged, which excludes one borderline pair (INT8 at 1280 against FP32 at 1120 is 14.1\,\% apart as measured, 7.6\,\% if the offset is removed; it would have favoured INT8, by $+0.0084$ AP-small). The last Pi 5 session's drift check flagged $-3.1$\,\% because the board restarted 11 minutes into the session, after the first reference run and before any attempt that counts; every cell was kept, and a slow state carried over from the previous session had ended with the restart.
+
+\textbf{Post-hoc choices.} The per-channel recipe was adopted after seeing stock results; the main claim depends on it, so we show both. The 10\,\% tolerance and the small model scale are conventions, and the resolutions 800 and 1120 were added to produce more pairs, so the pair count is a function of the grid.
+
+\textbf{Measurement scope.} The Pi 5 runs at a 2000\,MHz lock (about 9\,\% slower than stock), and its absolute latencies are not those of a stock board. ONNX Runtime INT8 changes with the thread count, so INT8 comparisons hold only at 4 threads. OpenVINO has no INT8 cell on the Pi 5, so ONNX Runtime INT8 is the only quantized runtime there. The phone's drift check failed in every session, so only the clock-locked Pi 5 has latency we treat as reliable, with the throttling caveats above. Absolute AP values are lower than numbers from the official toolkit. We fixed the library version (8.4.149) for all runs and did not test later releases.
+
+%% =====================================================================
+\section{Conclusion}
+At equal measured latency on a Raspberry Pi 5, INT8 with per-channel weights run at a larger input resolution finds more small objects than an FP32 baseline at a smaller one in all five pairs (+0.0044 to +0.0145 AP-small), while the saving from 30\,\% channel pruning cannot buy that resolution back (\mn0.0027 to \mn0.0042 in all six pairs, three runtimes). NMS is a rounding error at deployment settings (about 1\,ms), YOLO26's NMS-free head is not faster on this device, YOLO26s is slightly more accurate and slightly slower than YOLO11s with a gap that grows with resolution, and the INT8 recipe, not the architecture, decided YOLO26s's INT8 accuracy. Small-object degradation under compression is real but modest (1.13 to 1.47 times AP's). A consumer phone shows the same direction with larger, provisional gains. These are single-seed results, without confidence intervals, against partly throttled FP32 baselines, and the two smallest INT8 gains are only about twice the training-seed spread. Future work: confidence intervals for the pairs, several seeds for compressed models, a clock-lockable phone or a Jetson-class device, energy per pair, a Raspberry Pi 4B, and YOLO26s INT8 at 1280.
+
+\section*{Reproducibility Statement}
+Every setting above is fixed in a configuration file, every cell's per-image timings, detections and software versions are recorded, and a drift reference and throttle record accompany each session. On publication we will release code, configuration, per-image timings, saved detections and the scored cell table in a public repository.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

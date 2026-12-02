@@ -8,16 +8,18 @@ written on the mark, no legend where a label will do (Wong, "Salience to relevan
 2014, rule 8). Charts are 160 mm wide with 11 pt text (studyfig.SLIDE), for a 1,920 px slide.
 
 Outputs, under <results>/figures/story/, each a 600 dpi .png:
+  s00_pipeline     the study's pipeline, from the dataset to the equal-latency verdict (a diagram, no data)
   s01_objects      the test-dev objects by COCO area bucket: most are small
   s02_resolution   the AP gain from input resolution 640 to 1280, by object size, per model: small objects gain most
   s03_pairs        every Pi 5 headline equal-latency pair: AP-small change of the compressed cell, % of its baseline's
   s04_price        three ways to make a 960 model faster, and the AP-small each costs
-  s05_phone        INT8's speed-up on the Pi 5 and on the phone (provisional)
+  s05_phone        INT8's speed-up on the Pi 5 and on the phone (provisional), at 640, 800 and 960
   s06_time         where one image's latency goes, per head: NMS is a sliver
   s07_gap          YOLO26s's extra latency over YOLO11s by input resolution (NCNN FP16, the clean runtime)
   s08_runtime      YOLO11s at 640 on four runtime and precision choices: latency and AP-small
   s09_recipe       AP lost to INT8, per-channel against stock, per model
   s10_small        AP drop against AP-small drop per compressed configuration, with the ratio
+  s11_phone_pairs  the phone's headline equal-latency pairs: AP-small change of the INT8 cell, % of its baseline's
 Standard library and matplotlib only; no torch, no ultralytics.
 """
 
@@ -214,36 +216,77 @@ def price(cells, out):
     return data
 
 
+PHONE_SIZES = (640, 800, 960)  # the input resolutions with a per-channel INT8 speed-up on both platforms
+
+
 def phone(rows_d, out):
-    d = {(r["platform"], r["model"]): float(r["per_channel_speedup"]) for r in rows_d
-         if r["head"] == "one-to-many" and r["imgsz"] == "640" and r["configuration"] == "quantized" and r["per_channel_speedup"]}
+    """Per-channel INT8 speed-up over FP32, Pi 5 against phone, at each input resolution both have (one-to-many head)."""
+    d = {(r["platform"], r["model"], int(r["imgsz"])): float(r["per_channel_speedup"]) for r in rows_d
+         if r["head"] == "one-to-many" and r["configuration"] == "quantized" and r["per_channel_speedup"]}
     with sf.style(sf.SLIDE_SIZE):
-        fig = slide_figure(70)
-        ax = fig.subplots()
-        width = 0.36
-        for i, model in enumerate(("YOLO11s", "YOLO26s")):
-            for j, (platform, name) in enumerate((("pi5", "Raspberry Pi 5"), ("m34", "Galaxy M34\n(provisional)"))):
-                v = d.get((platform, model))
-                if v is None:
-                    continue
-                x = i + (j - 0.5) * (width + 0.05)
-                ax.bar(x, v, width, color=GREY if platform == "pi5" else BLUE)
-                ax.text(x, v + 0.04, f"{v:.2f}×", ha="center", va="bottom", fontweight="bold" if platform == "m34" else "normal",
-                        color=BLUE if platform == "m34" else INK)
-                ax.text(x, -0.06, name, ha="center", va="top", color=MUTED)
-        ax.set_xticks(range(2), ["YOLO11s at 640", "YOLO26s at 640"])
-        ax.tick_params(axis="x", pad=44)
-        ax.axhline(0, color=INK, linewidth=0.8)
-        ax.axhline(1, color=MUTED, linewidth=0.8, linestyle="--", zorder=0)
-        ax.text(-0.59, 1.03, "1×", ha="left", va="bottom", color=MUTED, fontsize=sf.SLIDE_SIZE - 1)
-        ax.set_ylim(0, 2.4)
-        ax.set_xlim(-0.6, 1.6)
-        bare(ax, keep="none")
-        ax.tick_params(axis="x", labelbottom=True, length=0)
-        ax.tick_params(axis="y", labelleft=False)
-        note(ax, "Per-channel INT8 speed-up over FP32 on the same platform (ONNX Runtime)")
+        fig = slide_figure(72)
+        axes = fig.subplots(1, 2, sharey=True)
+        width = 0.38
+        for ax, model in zip(axes, ("YOLO11s", "YOLO26s")):
+            for i, size in enumerate(PHONE_SIZES):
+                for j, platform in enumerate(("pi5", "m34")):
+                    v = d.get((platform, model, size))
+                    if v is None:
+                        continue
+                    x = i + (j - 0.5) * (width + 0.04)
+                    ax.bar(x, v, width, color=GREY if platform == "pi5" else BLUE)
+                    ax.text(x, v + 0.04, f"{v:.2f}×", ha="center", va="bottom", fontsize=sf.SLIDE_SIZE - 1,
+                            fontweight="bold" if platform == "m34" else "normal", color=BLUE if platform == "m34" else INK)
+            ax.set_xticks(range(len(PHONE_SIZES)), [str(s) for s in PHONE_SIZES])
+            ax.axhline(0, color=INK, linewidth=0.8)
+            ax.axhline(1, color=MUTED, linewidth=0.8, linestyle="--", zorder=0)
+            ax.set_ylim(0, 2.45)
+            ax.set_xlim(-0.8, len(PHONE_SIZES) - 0.4)
+            ax.set_title(model, loc="left", fontweight="bold")
+            bare(ax, keep="none")
+            ax.tick_params(axis="x", labelbottom=True, length=0)
+            ax.tick_params(axis="y", labelleft=False)
+        axes[0].text(-0.78, 1.03, "1×", ha="left", va="bottom", color=MUTED, fontsize=sf.SLIDE_SIZE - 1)
+        from matplotlib.patches import Patch
+        fig.legend(handles=[Patch(color=GREY, label="Raspberry Pi 5"), Patch(color=BLUE, label="Galaxy M34 phone (provisional)")],
+                   loc="outside lower center", ncols=2, handlelength=1.2)
+        fig.suptitle("Per-channel INT8 speed-up over FP32 on the same device, by input resolution (ONNX Runtime)",
+                     x=0.01, ha="left", color=MUTED, fontsize=sf.SLIDE_SIZE - 1)
         sf.save(fig, out / "s05_phone")
-    return d
+    return {k: round(v, 2) for k, v in sorted(d.items()) if k[2] in PHONE_SIZES}
+
+
+def phone_pairs(cells, out):
+    """The phone's headline equal-latency pairs: AP-small change of the INT8 cell, % of its FP32 baseline's, with how far
+    apart the two latencies are and whether that gap plus the session's failed drift check stays inside the pair rule."""
+    import studyfigures as fg
+    _, bound = fg.phone_drift(cells)
+    pairs = [p for p in sp.sort_pairs(sp.equal_latency_pairs(cells)) if p["headline"] and p["compressed"]["platform"] == "m34"
+             and p["compressed"]["configuration"] == "quantized"]
+    rows = []
+    for p in pairs:
+        c, b = p["compressed"], p["baseline"]
+        drift = max(fg.cell_drift(c, bound), fg.cell_drift(b, bound))
+        rows.append((f"{c['model']}   {c['imgsz']} vs {b['imgsz']}", p["ap_small_diff"] / b["ap_small"] * 100,
+                     p["ap_small_diff"], p["apart_pct"], p["apart_pct"] + drift * 100 <= sp.LIMIT * 100))
+    with sf.style(sf.SLIDE_SIZE):
+        fig = slide_figure(62)
+        ax = fig.subplots()
+        for y, (label, rel, diff, apart, robust) in enumerate(rows):
+            ax.barh(y, rel, color=BLUE, height=0.62)
+            ax.text(rel + 0.8, y, f"{pct(rel)}", va="center", ha="left", color=BLUE, fontweight="bold")
+            ax.text(51, y, f"{apart:.1f} % apart" + ("" if robust else "\nnot robust to drift"), va="center", ha="left",
+                    color=INK if robust else MUTED, fontsize=sf.SLIDE_SIZE - 1, linespacing=1.1)
+        ax.set_yticks(range(len(rows)), [r[0] for r in rows])
+        ax.set_ylim(len(rows) - 0.4, -0.6)
+        ax.set_xlim(0, 68)
+        ax.axvline(0, color=INK, linewidth=0.9)
+        bare(ax, keep="none")
+        ax.tick_params(axis="y", length=0)
+        fig.suptitle("Galaxy M34 phone, equal latency: per-channel INT8 at a higher input resolution vs FP32\n"
+                     "AP-small change, % of the FP32 baseline’s", x=0.01, ha="left", color=MUTED, fontsize=sf.SLIDE_SIZE - 1)
+        sf.save(fig, out / "s11_phone_pairs")
+    return rows
 
 
 def time_split(heads, out, cell_key=("pi5-matrix-7-int8pc", "onnxruntime-int8pc")):
@@ -389,6 +432,71 @@ def small(rows_s, out):
     return rows
 
 
+PIPELINE = [  # (row y in mm from the bottom, [(x, width, title, detail lines, kind)]); kind: node, config or verdict
+    (60, [(24, 42, "VisDrone2019-DET", "train 6,471 · val 548\ntest-dev 1,610 images", "node"),
+          (78, 50, "Fine-tune YOLO11s and YOLO26s", "COCO init · SGD · 100 epochs\ninput 640, 960 and 1280", "node"),
+          (130, 38, "Compress", "five configurations\nper checkpoint", "node")]),
+    (35, [(17, 29, "Baseline", "FP32, as trained", "config"),
+          (48.5, 29, "Quantized", "INT8, per-channel", "config"),
+          (80, 29, "Pruned", "30 % of channels", "config"),
+          (111.5, 29, "Distilled", "m-size teacher", "config"),
+          (143, 29, "Combined", "prune + distil + INT8", "config")]),
+    (10, [(17, 27, "Export", "ONNX Runtime,\nOpenVINO, NCNN", "node"),
+          (48.5, 27, "Run on device", "Raspberry Pi 5,\nGalaxy M34 phone", "node"),
+          (80, 27, "Measure", "median latency;\nAP and AP-small", "node"),
+          (111.5, 27, "Equal-latency pair", "same device;\nwithin 10 %", "node"),
+          (143, 27, "Verdict", "AP-small gain\nat equal latency", "verdict")]),
+]
+
+
+def pipeline(out):
+    """The study's pipeline, dataset to verdict, in the deck's colours: one row in, five configurations, one row out."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import FancyBboxPatch
+    W, H, BOX_H = 160, 69, 15
+    with sf.style(sf.SLIDE_SIZE):
+        fig = plt.figure(figsize=(W * sf.MM, H * sf.MM))
+        ax = fig.add_axes([0, 0, 1, 1])
+        ax.set_xlim(0, W)
+        ax.set_ylim(0, H)
+        ax.axis("off")
+        fill = {"node": ("#ffffff", "#c9d1dc", INK, MUTED), "config": ("#eaf1fe", BLUE, INK, MUTED),
+                "verdict": (BLUE, BLUE, "#ffffff", "#e6eeff")}
+        for y, boxes in PIPELINE:
+            for x, w, title, detail, kind in boxes:
+                face, edge, ink, muted = fill[kind]
+                ax.add_patch(FancyBboxPatch((x - w / 2, y - BOX_H / 2), w, BOX_H, boxstyle="round,pad=0,rounding_size=1.6",
+                                            facecolor=face, edgecolor=edge, linewidth=0.9))
+                ax.text(x, y + 3.2, title, ha="center", va="center", color=ink, fontweight="bold", fontsize=sf.SLIDE_SIZE - 3)
+                ax.text(x, y - 2.6, detail, ha="center", va="center", color=muted, fontsize=sf.SLIDE_SIZE - 3.5, linespacing=1.15)
+
+        def line(points, arrow=True):
+            xs, ys = zip(*points)
+            ax.plot(xs[:-1] + (xs[-1],), ys, color=MUTED, linewidth=0.8, solid_capstyle="butt")
+            if arrow:
+                ax.annotate("", xy=points[-1], xytext=points[-2],
+                            arrowprops=dict(arrowstyle="-|>,head_length=0.5,head_width=0.25", color=MUTED, lw=0.8,
+                                            shrinkA=0, shrinkB=0))
+
+        half = BOX_H / 2
+        (y1, top), (y2, mid), (y3, low) = PIPELINE
+        for (xa, wa, *_), (xb, wb, *_) in zip(top, top[1:]):  # row 1, left to right
+            line([(xa + wa / 2, y1), (xb - wb / 2, y1)])
+        hub, bus_top = top[-1][0], (y1 - half + y2 + half) / 2
+        line([(hub, y1 - half), (hub, bus_top)], arrow=False)  # the hub fans out to the five configurations
+        line([(mid[0][0], bus_top), (mid[-1][0], bus_top)], arrow=False)
+        for x, *_ in mid:
+            line([(x, bus_top), (x, y2 + half)])
+        bus_low = (y2 - half + y3 + half) / 2  # and they converge on the export
+        for x, *_ in mid:
+            line([(x, y2 - half), (x, bus_low)], arrow=False)
+        line([(mid[0][0], bus_low), (mid[-1][0], bus_low)], arrow=False)
+        line([(low[0][0], bus_low), (low[0][0], y3 + half)])
+        for (xa, wa, *_), (xb, wb, *_) in zip(low, low[1:]):  # row 3, left to right
+            line([(xa + wa / 2, y3), (xb - wb / 2, y3)])
+        sf.save(fig, out / "s00_pipeline")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--results", type=Path, default=STUDY / "results")
@@ -397,6 +505,7 @@ def main(argv=None):
     t = a.results / "tables"
     out = a.results / "figures" / "story"
     cells, _ = sp.usable(sp.load_cells(a.results / "cells.csv"))
+    pipeline(out)
     n, total = objects(a.gt, out)
     print(f"s01: {total:,} objects; small {n['small']:,} ({n['small'] / total:.1%})")
     for model, gains, slow in resolution(cells, out):
@@ -406,6 +515,8 @@ def main(argv=None):
     for model, ways in price(cells, out):
         print("s04:", model, [(w, f"{s:.2f}x", f"-{lost:.1f}%") for w, s, lost in ways])
     print("s05:", phone(read(t / "result_d_int8.csv"), out))
+    for label, rel, diff, apart, robust in phone_pairs(cells, out):
+        print(f"s11: {label}: {rel:+.1f} % ({diff:+.4f}), {apart:.1f} % apart, {'robust' if robust else 'not robust'} to drift")
     print("s06:", time_split(read(t / "result_b_heads.csv"), out))
     print("s07:", gap(read(t / "result_c.csv"), out))
     print("s08:", runtime_chart(cells, out))

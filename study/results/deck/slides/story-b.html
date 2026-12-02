@@ -11,6 +11,6 @@
 <p style="font-size:28px;line-height:1.4"><span style="color:#2563eb">Even in the densest images NMS stays under 1 %.</span></p>
 </div>
 </div>
-<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">s06_time · tables/result_b_heads.csv · YOLO26s A2, ONNX Runtime per-channel INT8, 640, Pi 5</p>
+<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">This study, Pi 5, YOLO26s at 640, INT8 · NMS-free heads: YOLOv10 [20], YOLO26 [13]</p>
 <aside>YOLO26 offers an NMS-free head, the one-to-one head introduced with YOLOv10 [20], whose selling point is skipping NMS. On the Pi 5 that buys nothing. For YOLO26s at 640 with per-channel INT8, one image takes 277 ms; the network is 273 ms of it, pre-processing 3.3 ms, and post-processing with NMS 1.07 ms, 0.4 %. The NMS-free head cuts post-processing to 0.18 ms but its network takes about 3 ms more, so it ends 2.1 ms slower overall, and its AP is 0.0056 lower. It is slower in all four sessions measured, by 2.1 to 8.4 ms. NMS grows with density, from 0.56 ms in the sparsest images (1 to 12 objects) to 2.22 ms in the densest (88 to 461), still under 1 % of latency. At the 0.001 evaluation threshold NMS takes about 15 ms, but that is the scoring pass, not deployment. The detailed figure is in the backup. Source: tables/result_b_heads.csv, tables/result_b_bins.csv.</aside>
 </section>

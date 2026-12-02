@@ -11,6 +11,6 @@
 <p style="font-size:28px;line-height:1.4">Small objects are the hardest case for detectors [3].</p>
 </div>
 </div>
-<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">s01_objects · runs/gt/visdrone-test-640.json, COCO area buckets</p>
+<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">Data: VisDrone2019-DET test-dev [1] · size buckets: COCO area definition [2]</p>
 <aside>Start with the data, not the models. A drone flying at altitude sees mostly tiny objects: in VisDrone’s test-dev split, 50,837 of the 75,102 labelled objects, 67.7 %, are COCO-small, under 32 by 32 pixels. Only 3.2 % are large. Images are dense: a median of 36 objects, up to 461. So any detector we put on a drone lives or dies on AP-small, and that is the metric this study reports throughout, beside AP. Source: the ground truth our evaluator builds for test-dev (runs/gt/visdrone-test-640.json), areas in original image pixels.</aside>
 </section>

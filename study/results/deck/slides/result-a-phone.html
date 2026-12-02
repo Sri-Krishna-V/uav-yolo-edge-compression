@@ -4,22 +4,22 @@
 <h2 style="font-size:48px;font-weight:700;line-height:1.15;letter-spacing:-1px">On the phone INT8 buys a bigger step, but the latency is provisional</h2>
 </div>
 <div style="display:flex;gap:56px;align-items:start">
-<img src="/_blob/58587c24325ea5381a2070853a7c1018" alt="AP-small against latency on the Galaxy M34, with ±5 % drift bars, and its one equal-latency pair" style="width:510px;height:683px;object-fit:contain;background:#ffffff;border:1px solid rgba(10,22,40,0.10)">
+<img src="/_blob/89052f918d6358a6b6f6157665e14da0" alt="AP-small against latency on the Galaxy M34, with each session's drift bars, and its three equal-latency pairs" style="width:510px;height:683px;object-fit:contain;background:#ffffff;border:1px solid rgba(10,22,40,0.10)">
 <div style="flex:1;display:flex;flex-direction:column;gap:24px">
 <div style="display:flex;flex-direction:column;gap:6px">
-<p style="font-size:64px;font-weight:700;letter-spacing:-1px;color:#2563eb">+0.0355</p>
-<p style="font-size:27px;line-height:1.35">AP-small: INT8 at 960 (733.5 ms) against FP32 at 640 (675.2 ms), 8.6 % apart</p>
+<p style="font-size:64px;font-weight:700;letter-spacing:-1px;color:#2563eb">+0.025 to +0.036</p>
+<p style="font-size:27px;line-height:1.35">AP-small in the phone’s three pairs: INT8 at 960 vs FP32 at 640 (8.6 % apart); INT8 at 1120 vs FP32 at 800 (5.7 % and 3.8 % apart)</p>
 </div>
 <div style="display:flex;flex-direction:column;gap:6px">
-<p style="font-size:64px;font-weight:700;letter-spacing:-1px;color:#0a1628">2.01×</p>
-<p style="font-size:27px;line-height:1.35">INT8 speed-up for YOLO11s at 640 (1.93× for YOLO26s), against 1.43× and 1.38× on the Pi 5</p>
+<p style="font-size:64px;font-weight:700;letter-spacing:-1px;color:#0a1628">1.85 to 2.03×</p>
+<p style="font-size:27px;line-height:1.35">INT8 speed-up on the phone at 640, 800 and 960, against 1.38 to 1.51× on the Pi 5</p>
 </div>
 <div style="background:#f1f5f9;padding:20px 24px;display:flex;flex-direction:column;gap:8px">
 <p style="font-size:26px;font-weight:600">Provisional</p>
-<p style="font-size:24px;line-height:1.4">Drift checks failed (+4.9 %, +3.4 %) and there is no clock lock. 8.6 % + 5 % drift exceeds the 10 % pair rule, so the pair is not robust to drift.</p>
+<p style="font-size:24px;line-height:1.4">Drift checks failed in all four sessions (+4.9, +3.4, +5.9, +8.4 %); no clock lock. Gap plus its session’s drift: 8.6 + 4.9 and 5.7 + 5.9 pass 10 %, so those pairs are not robust; 3.8 + 5.9 does not.</p>
 </div>
 </div>
 </div>
-<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">fig_a_m34 · tables/equal_latency.csv · tables/result_d_int8.csv · issue #34</p>
-<aside>On the phone INT8 is about twice as fast, so INT8 at 960 lands near FP32 at 640: a 1.5× step in input resolution where the Pi 5’s INT8 buys a 1.25× step. Read the larger gain as "a bigger step was affordable", not as "the phone is better at INT8"; that is an interpretation, not a tested claim. +0.0355 is 39 % of the baseline’s AP-small. Both cells of the pair are from phone session 1, so no between-session drift enters the pair itself. The drift check (reference runs at the start and end, limit ±3 %) read +4.9 % in session 1 and +3.4 % in session 2; both were flagged and kept. Phone sessions 3 and 4 will add pairs. Sources: tables/equal_latency.csv (platform m34), tables/result_d_int8.csv per_channel_speedup.</aside>
+<p style="position:absolute;left:128px;bottom:56px;width:1664px;font-family:'JetBrains Mono', 'Courier New', monospace;font-size:24px;color:#64748b">This study: Galaxy M34, latency provisional · VisDrone test-dev [1] · AP-small [2]</p>
+<aside>On the phone INT8 is about twice as fast, so INT8 at 960 lands near FP32 at 640: a 1.5× step in input resolution where the Pi 5's INT8 buys a 1.25× step. At 1120 the phone's INT8 pairs with FP32 at 800, a 1.4× step; the Pi 5's pairs with 960, 1.17×. Read the larger gain as "a bigger step was affordable", not as "the phone is better at INT8"; that is an interpretation, not a tested claim. +0.0355 is 39 % of the baseline's AP-small; +0.0251 and +0.0252 are 22 % and 21 %. Every pair's two cells come from one session (1, or 3 for the two 1120 pairs, which ran back to back), so no between-session drift enters a pair. The drift check (reference runs at the start and end, limit ±3 %) read +4.9, +3.4, +5.9 and +8.4 % in sessions 1 to 4; all were flagged and kept. Session 3's FP32 at 800 lost about 10 minutes with Termux off screen; without them that pair is 5.1 % apart. Session 4 found no pair at 1280 (11.1 % apart). Sources: tables/equal_latency.csv (platform m34), tables/result_d_int8.csv per_channel_speedup.</aside>
 </section>
